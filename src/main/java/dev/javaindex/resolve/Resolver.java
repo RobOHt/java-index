@@ -1244,7 +1244,7 @@ public final class Resolver {
   private Symbol resolveIdent(Context ctx, int i) {
     active = ctx;
     int dot = qualifierDot(i);
-    boolean call = t.is(i + 1, Token.LPAREN) && !isAnnotationName(i);
+    boolean call = t.is(i + 1, Token.LPAREN) && !isAnnotationName(i) && !isAfterNew(i);
     if (dot >= 0) {
       State q = evalChain(ctx, dot - 1);
       if (q == null) {

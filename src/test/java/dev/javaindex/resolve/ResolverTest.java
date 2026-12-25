@@ -360,6 +360,38 @@ class ResolverTest {
   }
 
   @Test
+  void constructsNestedClassesThroughTheirOuterClass() {
+    file(
+        "src/a/Schema.java",
+        """
+        package a;
+        public class Schema {
+          public static class Empty {}
+          public static class Request {
+            public Request(String id) {}
+            public Request(String id, int size) {}
+          }
+          static Object Empty() { return null; }
+        }
+        """);
+    file(
+        "src/b/Client.java",
+        """
+        package b;
+        import a.Schema;
+        class Client {
+          Object empty = new Schema.Empty();
+          Object sized = new Schema.Request("1", 2);
+          Object plain = new a.Schema.Request("1");
+        }
+        """);
+    String client = "src/b/Client.java";
+    assertSource(resolve(client, "Empty()"), "src/a/Schema.java", "Empty {", 1);
+    assertSource(resolve(client, "Request(\"1\", 2"), "src/a/Schema.java", "Request(String id, int", 1);
+    assertSource(resolve(client, "Request(\"1\");"), "src/a/Schema.java", "Request(String id)", 1);
+  }
+
+  @Test
   void picksOverloadForStringConcatenationArgument() {
     file(
         "src/a/Mapper.java",
