@@ -1244,7 +1244,7 @@ public final class Resolver {
   private Symbol resolveIdent(Context ctx, int i) {
     active = ctx;
     int dot = qualifierDot(i);
-    boolean call = t.is(i + 1, Token.LPAREN);
+    boolean call = t.is(i + 1, Token.LPAREN) && !isAnnotationName(i);
     if (dot >= 0) {
       State q = evalChain(ctx, dot - 1);
       if (q == null) {
@@ -1275,6 +1275,15 @@ public final class Resolver {
       j -= 2;
     }
     return t.is(j - 1, Token.NEW);
+  }
+
+  /** True when {@code i} is a name in {@code @a.b.Name}. */
+  private boolean isAnnotationName(int i) {
+    int j = i;
+    while (t.is(j, Token.IDENT) && t.is(j - 1, Token.DOT)) {
+      j -= 2;
+    }
+    return t.is(j, Token.IDENT) && t.is(j - 1, Token.AT);
   }
 
   private Symbol member(State q, int i, boolean call, boolean methodRef, boolean ctor) {
@@ -1677,6 +1686,10 @@ public final class Resolver {
       Universe.Hit h = choose(hits, i + 1);
       return h == null ? null : callSymbol(h, hits, i + 1);
     }
+    int annotation = annotationOfAttribute(i);
+    if (annotation >= 0) {
+      return attribute(ctx, annotation, name);
+    }
     Object v = variable(ctx, name, i);
     if (v instanceof Local local) {
       return new Symbol(
@@ -1712,6 +1725,25 @@ public final class Resolver {
       return Symbol.ofPackage(name, name); // first segment of a qualified name: ai.signal1...
     }
     return bin == null ? null : classSymbol(u.find(bin));
+  }
+
+  /** For {@code name} in {@code @a.b.Foo(name = ...)}, the index of {@code Foo}; else -1. */
+  private int annotationOfAttribute(int i) {
+    if (!t.is(i + 1, Token.ASSIGN) || !(t.is(i - 1, Token.LPAREN) || t.is(i - 1, Token.COMMA))) {
+      return -1;
+    }
+    int type = enclosingParen(i) - 1;
+    return isAnnotationName(type) ? type : -1;
+  }
+
+  /** The element {@code name} of the annotation type named at {@code annotation}, or null. */
+  private Symbol attribute(Context ctx, int annotation, String name) {
+    Symbol type = resolveIdent(ctx, annotation);
+    if (type == null || type.kind() != Symbol.Kind.CLASS || type.owner() == null) {
+      return null;
+    }
+    List<Universe.Hit> hits = u.findMethods(TypeRef.ofClass(type.owner(), List.of()), name);
+    return hits.isEmpty() ? null : Symbol.of(hits.get(0), hits);
   }
 
   private String typeName(Context ctx, String name) {

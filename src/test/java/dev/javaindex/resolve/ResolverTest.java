@@ -284,6 +284,45 @@ class ResolverTest {
   }
 
   @Test
+  void annotationAttributesBelongToTheAnnotation() {
+    file(
+        "src/a/Column.java",
+        """
+        package a;
+        public @interface Column {
+          String name() default "";
+          Class<?> value() default Object.class;
+          Index[] indexes() default {};
+          @interface Index { String name(); }
+        }
+        """);
+    file(
+        "src/b/Owner.java",
+        """
+        package b;
+        import a.Column;
+        public class Owner {
+          @Column(name = "owner_name", value = Owner.class)
+          private String name;
+          @Column(indexes = {@Column.Index(name = "by_value")})
+          private Object value;
+          @Missing(name = "x")
+          void use(String s) { use(name = s); }
+        }
+        """);
+    String owner = "src/b/Owner.java";
+    assertSource(resolve(owner, "name = \"owner_name\""), "src/a/Column.java", "name", 1);
+    assertSource(resolve(owner, "value = Owner"), "src/a/Column.java", "value", 1);
+    assertSource(resolve(owner, "indexes ="), "src/a/Column.java", "indexes", 1);
+    assertSource(resolve(owner, "Index(name"), "src/a/Column.java", "Index {", 1);
+    assertSource(resolve(owner, "name = \"by_value\""), "src/a/Column.java", "name", 2);
+    // an annotation we can't find: nothing, and never the field of that name
+    assertNull(resolve(owner, "name = \"x\""));
+    // an assignment as an argument is still an assignment
+    assertSource(resolve(owner, "name = s"), owner, "name;", 1);
+  }
+
+  @Test
   void picksOverloadForStringConcatenationArgument() {
     file(
         "src/a/Mapper.java",
