@@ -46,20 +46,24 @@ class ResolverTest {
 
   /** Resolves at the {@code nth} occurrence of {@code needle} in {@code rel}. */
   private Target resolve(String rel, String needle, int nth) {
-    Map<String, FileSummary> summaries = new HashMap<>();
-    sources.forEach(
-        (r, text) -> summaries.put(r, Summarizer.summarize(Summarizer.hash(text), r, text)));
-    WorktreeIndex index = new WorktreeIndex(Snapshot.of(summaries));
-    Universe u = new Universe(index, ROOT, Dependencies.EMPTY, Dependencies.jdk());
     String text = sources.get(rel);
     int offset = -1;
     for (int i = 0; i < nth; i++) {
       offset = text.indexOf(needle, offset + 1);
     }
     assertTrue(offset >= 0, "needle not found: " + needle);
-    List<Target> targets =
-        new Resolver(u, text, summaries.get(rel), ROOT.resolve(rel)).definition(offset + 1);
+    List<Target> targets = resolver(rel, text).definition(offset + 1);
     return targets.isEmpty() ? null : targets.get(0);
+  }
+
+  /** Resolves in {@code text}, which may have been edited since {@code rel} was summarized. */
+  private Resolver resolver(String rel, String text) {
+    Map<String, FileSummary> summaries = new HashMap<>();
+    sources.forEach(
+        (r, source) -> summaries.put(r, Summarizer.summarize(Summarizer.hash(source), r, source)));
+    WorktreeIndex index = new WorktreeIndex(Snapshot.of(summaries));
+    Universe u = new Universe(index, ROOT, Dependencies.EMPTY, Dependencies.jdk());
+    return new Resolver(u, text, summaries.get(rel), ROOT.resolve(rel));
   }
 
   private Target resolve(String rel, String needle) {
@@ -186,6 +190,97 @@ class ResolverTest {
     assertSource(resolve("src/a/Child.java", "y()"), "src/a/Child.java", "y)", 1);
     Target trim = resolve("src/a/Child.java", "trim");
     assertTrue(trim instanceof Target.Binary b && b.classBinary().equals("java/lang/String"));
+  }
+
+  @Test
+  void parameterInItsOwnHeaderIsNotTheField() {
+    file(
+        "src/a/Pet.java",
+        """
+        package a;
+        import java.util.List;
+        public class Pet {
+          @interface Tag { String value(); }
+          private String name;
+          private List<String> visits;
+          private int[] ages;
+          Pet(@Tag("name") final String name, List<String> visits, int... ages) {
+            this.name = name;
+          }
+          Pet(@a.Pet.Tag("x") String name) {}
+          void rename(int visits, String name) { this.name = name; }
+          interface Listener { void renamed(String name); }
+          Listener log = new Listener() {
+            String name = "log";
+            @Override public void renamed(String name) { name.trim(); }
+          };
+        }
+        """);
+    String pet = "src/a/Pet.java";
+    // each parameter is its own declaration, with or without a body to come
+    assertSource(resolve(pet, "name, List"), pet, "name, List", 1);
+    assertSource(resolve(pet, "visits, int..."), pet, "visits, int...", 1);
+    assertSource(resolve(pet, "ages)"), pet, "ages)", 1);
+    assertSource(resolve(pet, "name) {}"), pet, "name) {}", 1);
+    assertSource(resolve(pet, "visits, String"), pet, "visits, String", 1);
+    assertSource(resolve(pet, "name) { this"), pet, "name) { this", 1);
+    assertSource(resolve(pet, "name);"), pet, "name);", 1);
+    assertSource(resolve(pet, "name) { name.trim"), pet, "name) { name.trim", 1);
+    // what the header says about a parameter still resolves in the class
+    assertSource(resolve(pet, "Tag(\"name\")"), pet, "Tag", 1);
+    // and in the body both are in scope
+    assertSource(resolve(pet, "name = name", 1), pet, "name;", 1);
+    assertSource(resolve(pet, "name;\n  }", 1), pet, "name, List", 1);
+  }
+
+  @Test
+  void onlyAMethodHeaderDeclaresParameters() {
+    file(
+        "src/a/Shapes.java",
+        """
+        package a;
+        public class Shapes {
+          static final int MIN = 0, MAX = 9;
+          @interface Null {}
+          int[][] rows;
+          String names, one;
+          Shapes(int[]... rows) {}
+          <T> Shapes(@a.Shapes.Null String one, String @Null [] names) {}
+          static boolean check(boolean low, boolean high) { return low && high; }
+          static final boolean SANE = check(MIN < MAX, MAX > MIN);
+          enum Range { SMALL(MIN < MAX, MAX > MIN); Range(boolean low, boolean high) {} }
+        }
+        """);
+    String shapes = "src/a/Shapes.java";
+    assertSource(resolve(shapes, "rows)"), shapes, "rows)", 1);
+    assertSource(resolve(shapes, "one, String"), shapes, "one, String", 1);
+    assertSource(resolve(shapes, "names)"), shapes, "names)", 1);
+    // comparisons, though `MAX, MAX > MIN` could be the end of a type and a name
+    assertSource(resolve(shapes, "MIN);", 1), shapes, "MIN", 1);
+    assertSource(resolve(shapes, "MIN);", 2), shapes, "MIN", 1);
+  }
+
+  @Test
+  void anUnfinishedCallLeavesTheFieldsBelowItAlone() {
+    file(
+        "src/a/Store.java",
+        """
+        package a;
+        class Store {
+          int size = 1;
+          @Deprecated
+          private final String owner = "x";
+          static final int LIMIT = 3;
+          @Deprecated String label;
+        }
+        """);
+    // someone is typing: the text doesn't parse, and the summary is from when it last did
+    String typing = sources.get("src/a/Store.java").replace("int size = 1;", "int size = foo(");
+    Resolver resolver = resolver("src/a/Store.java", typing);
+    for (String field : List.of("owner =", "LIMIT =", "label;")) {
+      Symbol symbol = resolver.symbolAt(typing.indexOf(field) + 1);
+      assertEquals(Symbol.Kind.FIELD, symbol == null ? null : symbol.kind(), field);
+    }
   }
 
   @Test

@@ -64,7 +64,14 @@ class McpServerTest {
         }
         """);
     write(root, "src/demo/User.java",
-        "package demo;\npublic class User {\n  public void save() {}\n}\n");
+        """
+        package demo;
+        public class User {
+          private String name;
+          public User(String name) { this.name = name; }
+          public void save() {}
+        }
+        """);
     write(root, "src/demo/Service.java",
         """
         package demo;
@@ -167,6 +174,13 @@ class McpServerTest {
     assertTrue(out.contains("Unresolved `save` uses (1)"), out); // not the demo.save package
     assertFalse(out.contains("import demo.save"), out);
     assertTrue(out.contains("mystery().save(o);"), out);
+  }
+
+  @Test
+  void callersOfAFieldLeaveOutTheParameterNamedAfterIt() {
+    String out = call("java_callers", "{\"symbol\":\"User#name\"}");
+    // one use, `this.name`: `String name` declares a parameter
+    assertTrue(out.contains("## Direct (1)"), out);
   }
 
   @Test

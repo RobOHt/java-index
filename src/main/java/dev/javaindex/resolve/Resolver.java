@@ -798,6 +798,36 @@ public final class Resolver {
           }
         }
       }
+      // A method's parameters come into scope with its body. When on one in the header, where the
+      // class may have a field of the same name, bring them in now.
+      if (!top.code && top.parenDepth > 0 && t.is(upTo, Token.IDENT)) {
+        int open = enclosingParen(upTo);
+        if (declaresParams(top, open)) {
+          Frame header = Frame.code();
+          methodParams(header, open, t.match(open));
+          if (header.locals.stream().anyMatch(l -> l.nameTok == upTo)) {
+            methodTypeParams(header, open - 1);
+            frames.push(header);
+          }
+        }
+      }
+    }
+
+    /**
+     * Whether the '(' at {@code open} in a class body starts a method's or constructor's parameters:
+     * its name follows a type, a modifier, an annotation or the previous member. In an initializer,
+     * finished or not, a call's name never does.
+     */
+    private boolean declaresParams(Frame top, int open) {
+      if (!t.is(open - 1, Token.IDENT) || (isEnum(top) && !top.enumConstantsDone)) {
+        return false;
+      }
+      Token before = t.kind(open - 2);
+      return switch (before) {
+        case IDENT, RBRACK, GT, GTGT, GTGTGT, RPAREN, LBRACE, RBRACE, SEMI, PUBLIC, PROTECTED, PRIVATE ->
+            true;
+        default -> TypeSyntax.primitive(before) != null;
+      };
     }
 
     private void step(int i, boolean last) {
