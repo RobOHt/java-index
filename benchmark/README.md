@@ -77,6 +77,40 @@ worktree's change and no other's. (jdtls searches only types unless
 `java.symbols.includeSourceMethodDeclarations` is on, which it is not by default, so the second
 check fails for it without meaning a leak.)
 
+### `javac/compare.sh`: every name, against the compiler
+
+`bench.py` asks 17 or 18 questions per project. This asks all of them, without measuring speed:
+
+```sh
+mvn package
+benchmark/javac/compare.sh ~/src/spring-petclinic                      # every src/*/java in it
+benchmark/javac/compare.sh ~/src/commons-lang src/main/java            # or only these
+JINDEX_JAR=java-index-0.1.4.jar benchmark/javac/compare.sh ~/src/gson  # another version
+```
+
+It compiles the project in memory with the JDK's own compiler, then asks java-index for the
+definition of every name the compiler resolved. It also collects the usages of every field, enum
+constant, method and constructor, with the call behind find references and `java_callers`, and
+compares the lists. It needs the project's dependencies to resolve, the way java-index resolves
+them, and leaves out files that don't compile. jackson-databind takes about 20 seconds. Every
+difference is one line in `results/javac/<project>.tsv`, with both answers.
+
+spring-petclinic, gson, commons-lang, jackson-databind and the MCP Java SDK together (2,687 files,
+781,981 names):
+
+| | 0.1.4 | with the four fixes before this |
+| --- | ---: | ---: |
+| Fields that list a use that isn't one | 3,347 of 12,960 | 12 |
+| Enum constants that miss a use | 52 of 925 | 0 |
+| Constructors that miss a use | 119 of 4,379 | 25 |
+| Methods that miss a use | 894 of 33,908 | 810 |
+| Annotation attributes resolved | 0 of 3,461 | 3,461 |
+| Names resolved to the right place | 93.5% | 98.1% |
+
+What is left, by size: overloads that differ only in their array types (nearly all in commons-lang),
+type variables, calls on a type that needs inference, lambda parameters in field initializers, the
+variable of a multi-catch, a record's own constructor when it declares others.
+
 ## What is measured
 
 A small LSP client (`lsp.py`) starts each server on the repository and sends the same queries,
