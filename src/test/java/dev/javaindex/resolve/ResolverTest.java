@@ -323,6 +323,43 @@ class ResolverTest {
   }
 
   @Test
+  void caseLabelsNameTheEnumsConstants() {
+    file("src/a/Mode.java", "package a;\npublic enum Mode { READ, WRITE, String }\n");
+    file(
+        "src/a/Store.java",
+        """
+        package a;
+        public class Store {
+          static final Object READ = null;
+          static final int MAX = 3;
+          Mode mode() { return null; }
+          int run(Mode mode, int size) {
+            switch (mode) {
+              case READ:
+                { size++; }
+              case WRITE: break;
+              case String: break;
+            }
+            switch (size) { case MAX: return 1; }
+            return switch (this.mode()) {
+              case WRITE, READ -> 2;
+              default -> 3;
+            };
+          }
+        }
+        """);
+    String store = "src/a/Store.java";
+    // the constant, not a field or a class that happens to have its name
+    assertSource(resolve(store, "READ:"), "src/a/Mode.java", "READ", 1);
+    assertSource(resolve(store, "WRITE:"), "src/a/Mode.java", "WRITE", 1);
+    assertSource(resolve(store, "String:"), "src/a/Mode.java", "String", 1);
+    assertSource(resolve(store, "WRITE, READ"), "src/a/Mode.java", "WRITE", 1);
+    assertSource(resolve(store, "READ ->"), "src/a/Mode.java", "READ", 1);
+    // in a switch over anything else a label is an ordinary constant
+    assertSource(resolve(store, "MAX:"), store, "MAX", 1);
+  }
+
+  @Test
   void picksOverloadForStringConcatenationArgument() {
     file(
         "src/a/Mapper.java",

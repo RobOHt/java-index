@@ -1690,6 +1690,10 @@ public final class Resolver {
     if (annotation >= 0) {
       return attribute(ctx, annotation, name);
     }
+    Symbol constant = enumLabel(ctx, i);
+    if (constant != null) {
+      return constant;
+    }
     Object v = variable(ctx, name, i);
     if (v instanceof Local local) {
       return new Symbol(
@@ -1744,6 +1748,38 @@ public final class Resolver {
     }
     List<Universe.Hit> hits = u.findMethods(TypeRef.ofClass(type.owner(), List.of()), name);
     return hits.isEmpty() ? null : Symbol.of(hits.get(0), hits);
+  }
+
+  /**
+   * The enum constant named by a {@code case} label ({@code case A:}, {@code case A, B ->}), or
+   * null when {@code i} isn't one: a switch over an enum names its constants without the enum.
+   */
+  private Symbol enumLabel(Context ctx, int i) {
+    if (!t.is(i + 1, Token.COLON) && !t.is(i + 1, Token.COMMA) && !t.is(i + 1, Token.ARROW)) {
+      return null;
+    }
+    int label = i - 1;
+    while (t.is(label, Token.COMMA) && t.is(label - 1, Token.IDENT)) {
+      label -= 2;
+    }
+    if (!t.is(label, Token.CASE)) {
+      return null;
+    }
+    int body = label - 1;
+    while (body >= 0 && !t.is(body, Token.LBRACE)) {
+      body = (t.is(body, Token.RBRACE) && t.match(body) >= 0 ? t.match(body) : body) - 1;
+    }
+    int open = t.match(body - 1);
+    if (!t.is(body - 1, Token.RPAREN) || !t.is(open - 1, Token.SWITCH)) {
+      return null;
+    }
+    TypeRef type = evalRange(ctx, open + 1, body - 2) instanceof Value v ? v.type : null;
+    ClassModel m = type == null || !type.isClass() ? null : u.find(type.cls());
+    if (m == null || m.kind() != TurbineTyKind.ENUM) {
+      return null;
+    }
+    Universe.Hit h = u.findField(type, t.text(i));
+    return h == null ? null : Symbol.of(h, List.of());
   }
 
   private String typeName(Context ctx, String name) {
